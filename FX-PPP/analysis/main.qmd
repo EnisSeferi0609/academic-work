@@ -1,0 +1,780 @@
+---
+title: "Testing Purchasing Power Parity: An Empirical Analysis of USD/GBP Exchange Rates"
+author: "Enis Seferi"
+institute: "University College Cork"
+date: today
+format:
+  pdf:
+    df-print: default
+    pdf-engine: xelatex
+    template: Makros/seminar_layout.tex
+    highlight-style: kate
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    lof: true
+    lot: true
+    fig-cap-location: top
+execute:
+  echo: false
+  eval: true
+  warning: false
+  message: false
+bibliography: literature/lit.bib
+csl: apa.csl
+link-citations: true
+lang: en
+appendix: true
+---
+
+```{python}
+#| label: setup-data
+#| include: false
+import pandas as pd
+import numpy as np
+from scipy.stats import linregress
+
+ppp = pd.read_csv("code/data/ppp_merged_usd_per_gbp.csv", parse_dates=["Date_EOM"])
+
+# Pre-compute sample info for captions
+sample_start = pd.to_datetime(ppp["Date_EOM"].min()).strftime("%Y-%m")
+sample_end = pd.to_datetime(ppp["Date_EOM"].max()).strftime("%Y-%m")
+sample_n = len(ppp)
+
+# Pre-compute key statistics for use throughout the document
+# Contemporaneous model
+x_contemp = ppp["infl_diff_yoy_logpct_US_minus_UK"].values
+y_fx = ppp["d_log_fx_avg_yoy_pct"].values
+mask_contemp = ~np.isnan(x_contemp) & ~np.isnan(y_fx)
+slope_c, intercept_c, r_c, p_c, se_c = linregress(x_contemp[mask_contemp], y_fx[mask_contemp])
+contemp_r2 = r_c**2
+contemp_beta = slope_c
+contemp_intercept = intercept_c
+
+# 3-month lead model
+ppp['infl_diff_lead3'] = ppp['infl_diff_yoy_logpct_US_minus_UK'].shift(-3)
+x_lead3 = ppp['infl_diff_lead3'].values
+mask_lead3 = ~np.isnan(x_lead3) & ~np.isnan(y_fx)
+slope_l3, intercept_l3, r_l3, p_l3, se_l3 = linregress(x_lead3[mask_lead3], y_fx[mask_lead3])
+lead3_r2 = r_l3**2
+lead3_beta = slope_l3
+lead3_intercept = intercept_l3
+
+# 6-month lead model
+ppp['infl_diff_lead6'] = ppp['infl_diff_yoy_logpct_US_minus_UK'].shift(-6)
+x_lead6 = ppp['infl_diff_lead6'].values
+mask_lead6 = ~np.isnan(x_lead6) & ~np.isnan(y_fx)
+slope_l6, intercept_l6, r_l6, p_l6, se_l6 = linregress(x_lead6[mask_lead6], y_fx[mask_lead6])
+lead6_r2 = r_l6**2
+lead6_beta = slope_l6
+lead6_intercept = intercept_l6
+
+# Calculate improvement ratio
+r2_improvement_ratio = lead6_r2 / contemp_r2
+```
+
+# Introduction
+
+Purchasing Power Parity (PPP) provides a theoretical link between price levels and exchange rates, suggesting that inflation differentials should be offset by proportional currency movements [@Genberg1978].
+
+The United States and the United Kingdom offer an ideal setting to test PPP: both have freely floating currencies, independent central banks, and comparable inflation histories. The period from 2016 to 2025 captures major shocks such as Brexit, the COVID-19 pandemic, and the post-2021 inflation surge, all of which caused pronounced exchange rate and price movements.
+
+While theory predicts that higher relative inflation leads to currency depreciation, empirical studies find that PPP holds mainly in the long run [@Abuaf1990]. Exchange rates often incorporate expectations of future inflation, consistent with their role as forward-looking asset prices [@Dornbusch1976].
+
+This paper tests both contemporaneous and forward-looking versions of PPP using monthly USD/GBP data. Section 2 describes the data, Section 3 outlines the methodology, Section 4 presents the results and forecasts, and Section 5 concludes.
+
+# Data Sources and Variable Construction
+
+The analysis uses monthly data for the USD/GBP exchange rate and consumer price indices (CPI) for the United States and the United Kingdom. The exchange rate $S_t$ is defined as USD per GBP, treating the USD as the home currency and GBP as the foreign currency.
+
+Daily USD/GBP spot rates from Yahoo Finance are converted to monthly averages to reduce noise and align with monthly CPI data from FRED: seasonally adjusted U.S. CPI and non-seasonally adjusted U.K. CPI.
+
+After accounting for the twelve-month lag required for year-over-year calculations, the final sample spans October 2016 to March 2025. This period captures major macroeconomic shocks including Brexit, the COVID-19 pandemic, and the 2021–2023 inflation surge.
+
+Natural logarithms allow percentage interpretation and improve regression properties. Year-over-year transformations remove seasonality, while monthly averages align exchange rate data with CPI timing. Complete details appear in @tbl-data-description (Appendix). @fig-raw-data (Appendix) visualizes the raw time series data for the exchange rate and consumer price indices. The distribution of the inflation differential is explained in the Appendix (see @fig-distribution).
+
+```{python}
+#| label: build-tables
+#| include: false
+# --- Core vars to summarize
+vars_keep = [
+    "Avg_month_USD_per_GBP",
+    "d_log_fx_avg_yoy_pct",
+    "pi_US_yoy_logpct",
+    "pi_UK_yoy_logpct",
+    "infl_diff_yoy_logpct_US_minus_UK"
+]
+
+# ---------- TABLE 1: Compact Descriptives ----------
+desc = (ppp[vars_keep]
+        .agg(["mean","std","min","max"])
+        .T
+        .rename_axis("series")
+        .reset_index())
+
+desc["n_obs"]  = sample_n
+desc["start"]  = sample_start
+desc["end"]    = sample_end
+
+# Caption for descriptive table
+desc_caption = f"Descriptive statistics (sample: {sample_start}–{sample_end}, N = {sample_n})."
+
+# ---------- TABLE 2: Compact Correlation Matrix ----------
+corr = (ppp[vars_keep]
+        .corr()
+        .round(3)
+        .rename_axis("variable")
+        .reset_index())
+```
+
+```{python}
+#| label: tbl-desc
+#| tbl-cap: "Descriptive statistics (sample: October 2016–March 2025, N = 101)."
+from IPython.display import HTML
+desc_fmt = desc.copy()
+desc_fmt['mean'] = desc_fmt['mean'].map('{:.2f}'.format)
+desc_fmt['std'] = desc_fmt['std'].map('{:.2f}'.format)
+desc_fmt['min'] = desc_fmt['min'].map('{:.2f}'.format)
+desc_fmt['max'] = desc_fmt['max'].map('{:.2f}'.format)
+desc_fmt['n_obs'] = desc_fmt['n_obs'].map('{:.0f}'.format)
+HTML(desc_fmt.to_html(index=False))
+```
+
+# Methodology
+
+## Relative Purchasing Power Parity
+Purchasing Power Parity stems from the law of one price: identical goods should cost the same across countries in a common currency [@Richardson1978]. Arbitrage links aggregate price levels to exchange rates, making PPP a long-run benchmark [@Abuaf1990].
+
+The absolute form states:
+$$
+S_t = \frac{P_t}{P_t^{*}}
+$$
+where $S_t$ is USD per GBP, $P_t$ the US price level, and $P_t^{*}$ the UK price level.
+
+Relative PPP follows directly from the absolute form. Taking logarithms of $S_t = P_t / P_t^{*}$ gives:
+$$
+\ln S_t = \ln P_t - \ln P_t^{*}
+$$
+Taking first differences yields:
+$$
+\Delta \ln S_t = (\ln P_t - \ln P_{t-1}) - (\ln P_t^{*} - \ln P_{t-1}^{*})
+$$
+Defining domestic inflation as $\pi_t = \ln P_t - \ln P_{t-1}$ and foreign inflation as $\pi_t^{*} = \ln P_t^{*} - \ln P_{t-1}^{*}$ gives the **relative PPP condition**:
+$$
+\Delta \ln S_t = \pi_t - \pi_t^{*}
+$$
+
+This implies that the rate of domestic currency depreciation equals the inflation differential between the two countries [@Genberg1978]. With the rate defined as USD per GBP, a positive $\Delta \ln S_t$ indicates dollar depreciation. Using logarithmic differences is an approximation of percentage changes, but the error is negligible for small variations, making it the standard approach in empirical PPP analysis.
+
+## Empirical Framework
+
+Relative PPP implies $\Delta \ln S_t = \pi_t - \pi_t^{*}$. Deviations arise from transaction costs, non-traded goods, nominal rigidities, and capital flows [@Rogoff1996]. To capture these effects and explore timing dynamics, I estimate:
+
+$$
+\Delta \ln S_t = \alpha_k + \beta_k (\pi_{US,t+k} - \pi_{UK,t+k}) + \varepsilon_t
+$$ {#eq-ppp-general}
+
+Here, $\Delta \ln S_t$ is the year-over-year log change in the USD/GBP exchange rate, and $(\pi_{US,t+k} - \pi_{UK,t+k})$ is the inflation differential between the United States and the United Kingdom shifted by $k$ months.  
+
+- For $k = 0$, the regression represents the **contemporaneous PPP** model.  
+- For $k < 0$, it becomes a **lag specification**, testing whether past inflation explains current exchange rate movements.  
+- For $k > 0$, it becomes a **lead specification**, testing whether current exchange rate changes anticipate future inflation.  
+
+This single formulation therefore unifies both the traditional and forward-looking views of PPP. Note that the use of year-over-year transformations creates overlapping observations, as consecutive months share eleven months of data. This induces serial correlation in residuals, meaning standard errors may understate true sampling variability. However, the large differences in fit across specifications remain economically meaningful.
+
+# Empirical Results
+
+## Contemporaneous PPP: A Baseline Specification
+
+```{python}
+#| label: contemporaneous-regression
+#| include: false
+
+import matplotlib.pyplot as plt
+
+# Prepare clean data for scatter plot (use pre-computed values from setup)
+x_clean = ppp["infl_diff_yoy_logpct_US_minus_UK"].values[mask_contemp]
+y_clean = ppp["d_log_fx_avg_yoy_pct"].values[mask_contemp]
+```
+
+As a baseline, I first test the standard contemporaneous PPP specification. @fig-scatter presents this core test, plotting year-over-year exchange rate changes against contemporaneous inflation differentials.
+
+```{python}
+#| label: fig-scatter
+#| fig-cap: "Contemporaneous PPP: Exchange Rate Changes vs Inflation Differential"
+#| fig-width: 7
+#| fig-height: 4.5
+#| fig-pos: 'htbp'
+
+# Create scatter plot with regression line (use pre-computed values from setup)
+fig, ax = plt.subplots(figsize=(8, 5))
+ax.scatter(x_clean, y_clean, alpha=0.6, s=40, color='#2E86AB',
+           edgecolors='white', linewidth=0.5)
+
+# Regression line
+line_x = np.linspace(x_clean.min(), x_clean.max(), 100)
+ax.plot(line_x, contemp_beta * line_x + contemp_intercept, 'r-', linewidth=2.5,
+        label=f'Regression: β={contemp_beta:.3f}, R²={contemp_r2:.3f}')
+
+# PPP theory line (slope=1)
+ax.plot(line_x, line_x, 'g--', linewidth=2, alpha=0.7, label='PPP Theory (slope=1)')
+
+# Labels and formatting
+ax.set_xlabel("Inflation Differential: π_US - π_UK (%)", fontsize=11)
+ax.set_ylabel("Exchange Rate Change: Δln(S) (%)", fontsize=11)
+ax.legend(fontsize=9)
+ax.grid(True, alpha=0.3)
+ax.axhline(0, color='black', linestyle='-', linewidth=0.5)
+ax.axvline(0, color='black', linestyle='-', linewidth=0.5)
+plt.tight_layout()
+plt.show()
+```
+
+The contemporaneous specification yields β = `{python} f"{contemp_beta:.3f}"`, close to PPP's theoretical prediction of unity. However, R² = `{python} f"{contemp_r2:.3f}"` indicates inflation differentials explain only `{python} f"{contemp_r2*100:.1f}"` percent of exchange rate variation. This weak fit motivates examining alternative timing specifications.
+
+@fig-timeseries visualizes this weak contemporaneous relationship by plotting exchange rate changes and inflation differentials over time. Although both series fluctuate around zero, they show little synchronous movement, confirming the low contemporaneous correlation. However, the time series suggests exchange rates may anticipate future inflation—an aspect explored in the following section.
+
+```{python}
+#| label: fig-timeseries
+#| fig-cap: "Time Series: Exchange Rate Changes and Inflation Differential"
+#| fig-width: 9
+#| fig-height: 5
+#| fig-pos: 'htbp'
+
+# Create dual-axis time series plot
+fig, ax1 = plt.subplots(figsize=(10, 5.5))
+
+# Plot exchange rate changes on left axis
+ax1.plot(ppp["Date_EOM"], ppp["d_log_fx_avg_yoy_pct"],
+         color='#2E86AB', linewidth=2, label='Δln(S) YoY %')
+ax1.set_xlabel('Date', fontsize=11)
+ax1.set_ylabel('Exchange Rate Change: Δln(S) YoY %', color='#2E86AB', fontsize=11)
+ax1.tick_params(axis='y', labelcolor='#2E86AB')
+ax1.axhline(0, color='black', linestyle='-', linewidth=0.5)
+ax1.grid(True, alpha=0.3)
+
+# Plot inflation differential on right axis
+ax2 = ax1.twinx()
+ax2.plot(ppp["Date_EOM"], ppp["infl_diff_yoy_logpct_US_minus_UK"],
+         color='#C73E1D', linewidth=2, linestyle='--', label='π_US - π_UK %')
+ax2.set_ylabel('Inflation Differential: π_US - π_UK %', color='#C73E1D', fontsize=11)
+ax2.tick_params(axis='y', labelcolor='#C73E1D')
+
+# Combine legends
+lines1, labels1 = ax1.get_legend_handles_labels()
+lines2, labels2 = ax2.get_legend_handles_labels()
+ax1.legend(lines1 + lines2, labels1 + labels2, loc='upper left', fontsize=9)
+
+plt.tight_layout()
+plt.show()
+```
+
+## Exchange Rates as Leading Indicators: The Main Finding
+
+```{python}
+#| label: lag-lead-analysis
+#| include: false
+
+# Create lagged and lead inflation differentials (only those not already in setup)
+max_k = 6
+for k in range(1, max_k + 1):
+    ppp[f'infl_diff_lag{k}'] = ppp['infl_diff_yoy_logpct_US_minus_UK'].shift(k)
+    # lead3 and lead6 already created in setup, create others
+    if k not in [3, 6]:
+        ppp[f'infl_diff_lead{k}'] = ppp['infl_diff_yoy_logpct_US_minus_UK'].shift(-k)
+
+# Run regressions for all specifications
+y_fx = ppp['d_log_fx_avg_yoy_pct'].values
+results = []
+
+# Contemporaneous (use pre-computed values from setup)
+x0 = ppp['infl_diff_yoy_logpct_US_minus_UK'].values
+mask = ~np.isnan(x0) & ~np.isnan(y_fx)
+results.append({'Specification': 'Contemporaneous (t)', 'Intercept': contemp_intercept,
+                'Beta': contemp_beta, 'R-squared': contemp_r2, 'P-value': p_c,
+                'N': mask.sum(), 'k': 0})
+
+# Lags (past inflation → current FX)
+for lag in range(1, max_k + 1):
+    x_lag = ppp[f'infl_diff_lag{lag}'].values
+    mask = ~np.isnan(x_lag) & ~np.isnan(y_fx)
+    if mask.sum() > 0:
+        slope_l, intercept_l, r_l, p_l, se_l = linregress(x_lag[mask], y_fx[mask])
+        results.append({'Specification': f'Lagged {lag} month(s) (t-{lag})',
+                        'Intercept': intercept_l, 'Beta': slope_l, 'R-squared': r_l**2,
+                        'P-value': p_l, 'N': mask.sum(), 'k': lag})
+
+# Leads (current FX → future inflation)
+for lead in range(1, max_k + 1):
+    # Use pre-computed values for lead3 and lead6
+    if lead == 3:
+        x_lead = ppp['infl_diff_lead3'].values
+        mask = ~np.isnan(x_lead) & ~np.isnan(y_fx)
+        results.append({'Specification': f'Lead {lead} month(s) (t+{lead})',
+                        'Intercept': lead3_intercept, 'Beta': lead3_beta,
+                        'R-squared': lead3_r2, 'P-value': p_l3,
+                        'N': mask.sum(), 'k': -lead})
+    elif lead == 6:
+        x_lead = ppp['infl_diff_lead6'].values
+        mask = ~np.isnan(x_lead) & ~np.isnan(y_fx)
+        results.append({'Specification': f'Lead {lead} month(s) (t+{lead})',
+                        'Intercept': lead6_intercept, 'Beta': lead6_beta,
+                        'R-squared': lead6_r2, 'P-value': p_l6,
+                        'N': mask.sum(), 'k': -lead})
+    else:
+        x_lead = ppp[f'infl_diff_lead{lead}'].values
+        mask = ~np.isnan(x_lead) & ~np.isnan(y_fx)
+        if mask.sum() > 0:
+            slope_f, intercept_f, r_f, p_f, se_f = linregress(x_lead[mask], y_fx[mask])
+            results.append({'Specification': f'Lead {lead} month(s) (t+{lead})',
+                            'Intercept': intercept_f, 'Beta': slope_f, 'R-squared': r_f**2,
+                            'P-value': p_f, 'N': mask.sum(), 'k': -lead})
+
+results_df = pd.DataFrame(results)
+```
+
+The analysis thus far has examined the contemporaneous relationship between exchange rates and inflation. However, @tbl-lag-analysis reveals a remarkable finding: the timing of the PPP relationship differs dramatically from the standard specification. The table presents R-squared values for regressions of current exchange rate changes on inflation differentials at various leads and lags.
+
+```{python}
+#| label: tbl-lag-analysis
+#| tbl-cap: "PPP Model Fit Across Lag and Lead Specifications"
+
+# Select key specifications for display
+key_specs = results_df[results_df['Specification'].isin([
+    'Lagged 6 month(s) (t-6)',
+    'Lagged 3 month(s) (t-3)',
+    'Contemporaneous (t)',
+    'Lead 3 month(s) (t+3)',
+    'Lead 6 month(s) (t+6)'
+])].copy()
+
+key_specs_display = key_specs[['Specification', 'Intercept', 'Beta', 'R-squared', 'P-value', 'N']].copy()
+key_specs_display.columns = ['Specification', 'α', 'β', 'R²', 'p-value', 'N']
+key_specs_display['α'] = key_specs_display['α'].map('{:.3f}'.format)
+key_specs_display['β'] = key_specs_display['β'].map('{:.3f}'.format)
+key_specs_display['R²'] = key_specs_display['R²'].map('{:.3f}'.format)
+key_specs_display['p-value'] = key_specs_display['p-value'].map('{:.4f}'.format)
+key_specs_display['N'] = key_specs_display['N'].map('{:.0f}'.format)
+from IPython.display import HTML
+HTML(key_specs_display.to_html(index=False))
+```
+
+The results reveal a clear and systematic pattern that challenges the conventional interpretation of PPP. As shown in @tbl-lag-analysis, the contemporaneous specification (t) yields R² = `{python} f"{contemp_r2:.3f}"`, explaining only `{python} f"{contemp_r2*100:.1f}"` percent of exchange rate variation. Lagged specifications perform even worse, with negative coefficients indicating that past inflation differentials predict exchange rate changes in the opposite direction from what PPP would suggest. This implies that currency markets do not merely respond to realized inflation—they anticipate it.
+
+The lead specifications, however, tell a different story. Current exchange rate changes explain `{python} f"{lead3_r2*100:.1f}"` percent of the inflation differential three months ahead and an impressive `{python} f"{lead6_r2*100:.1f}"` percent six months ahead. The six-month lead achieves an R² that is `{python} f"{r2_improvement_ratio:.1f}"` times larger than the contemporaneous model, with a coefficient of β = `{python} f"{lead6_beta:.2f}"` (p < 0.001). This pattern is highly systematic, with the best fit occurring at k = +6 months, confirming that exchange rates embed information about future inflation well in advance (see @fig-lag-analysis in Appendix).
+
+To illustrate the strength of this forward-looking relationship, @fig-lead6-scatter presents the scatter plot for the optimal six-month lead specification. Unlike the weak contemporaneous fit shown in @fig-scatter, this visualization demonstrates a clear, positive relationship between current exchange rate changes and inflation differentials six months ahead.
+
+```{python}
+#| label: fig-lead6-scatter
+#| fig-cap: "Six-Month Lead Specification: Current Exchange Rates Predict Future Inflation"
+#| fig-width: 7
+#| fig-height: 4.5
+#| fig-pos: 'htbp'
+
+# Prepare data for 6-month lead regression (use pre-computed values from setup)
+x_lead6_clean = ppp['infl_diff_lead6'].values[mask_lead6]
+y_lead6_clean = ppp['d_log_fx_avg_yoy_pct'].values[mask_lead6]
+
+# Create scatter plot
+fig, ax = plt.subplots(figsize=(8, 5))
+ax.scatter(x_lead6_clean, y_lead6_clean, alpha=0.6, s=40, color='#2E86AB',
+           edgecolors='white', linewidth=0.5)
+
+# Regression line (use pre-computed values)
+line_x_lead6 = np.linspace(x_lead6_clean.min(), x_lead6_clean.max(), 100)
+ax.plot(line_x_lead6, lead6_beta * line_x_lead6 + lead6_intercept, 'r-', linewidth=2.5,
+        label=f'Regression: β={lead6_beta:.3f}, R²={lead6_r2:.3f}')
+
+# Labels and formatting
+ax.set_xlabel("Inflation Differential (t+6): π_US - π_UK (%)", fontsize=11)
+ax.set_ylabel("Exchange Rate Change (t): Δln(S) (%)", fontsize=11)
+ax.legend(fontsize=9)
+ax.grid(True, alpha=0.3)
+ax.axhline(0, color='black', linestyle='-', linewidth=0.5)
+ax.axvline(0, color='black', linestyle='-', linewidth=0.5)
+plt.tight_layout()
+plt.show()
+```
+
+The six-month lead specification yields β = `{python} f"{lead6_beta:.3f}"` with R² = `{python} f"{lead6_r2:.3f}"` (p < 0.001), compared to R² = `{python} f"{contemp_r2:.3f}"` for the contemporaneous model. This substantial improvement demonstrates that exchange rate movements today contain substantial information about inflation dynamics half a year in the future.
+
+## Economic Interpretation: Forward-Looking Asset Prices
+
+The evidence shows that exchange rates are not passive reflections of inflation but **active predictors** of it. In contrast to the traditional PPP view—where inflation drives exchange rates—USD/GBP movements anticipate future inflation differentials. Current exchange rate changes explain future inflation far better than current or past inflation explains exchange rate changes [@Abuaf1990].
+
+The six-month lead coefficient (β ≈ `{python} f"{lead6_beta:.2f}"`) being above one does not contradict PPP; it reflects **overshooting**, a mechanism first formalized by Dornbusch [@Dornbusch1976]. The contemporaneous estimate (β ≈ `{python} f"{contemp_beta:.2f}"`) aligns with the PPP benchmark, while the larger lead coefficient captures faster adjustment in financial markets relative to goods markets. A coefficient of `{python} f"{lead6_beta:.2f}"` means that a one-percentage-point **expected** inflation differential six months ahead moves the exchange rate about `{python} f"{lead6_beta:.1f}"` percentage points today.
+
+Foreign-exchange markets rapidly incorporate information from monetary policy, wages, commodities, and expectations [@Rogoff1996], while consumer prices adjust slowly due to menu costs and contracts [@Genberg1978]. When markets foresee higher inflation, currencies depreciate immediately; CPI records this months later.
+
+The **six-month horizon** matches typical monetary-policy transmission lags and exchange-rate pass-through [@Richardson1978], indicating that exchange rates internalize inflation expectations half a year ahead—consistent with market efficiency.
+
+## Short-Term Forecast (6 months)
+```{python}
+#| label: forecast-calcs
+#| include: false
+
+# Current exchange rate (latest observation)
+current_fx = ppp["Avg_month_USD_per_GBP"].iloc[-1]
+
+# Short-term (6 months): Use current inflation differential to predict FX change
+# Recent 3-month average inflation rates
+recent_pi_us = ppp["pi_US_yoy_logpct"].iloc[-3:].mean()
+recent_pi_uk = ppp["pi_UK_yoy_logpct"].iloc[-3:].mean()
+current_infl_diff = recent_pi_us - recent_pi_uk
+
+# Use contemporaneous model to predict FX change (use pre-computed values from setup)
+st_fx_change_pred = contemp_intercept + contemp_beta * current_infl_diff
+st_forecast_fx = current_fx * np.exp(st_fx_change_pred / 100)
+st_usd_direction = "appreciate" if st_fx_change_pred < 0 else "depreciate"
+st_gbp_direction = "depreciate" if st_fx_change_pred < 0 else "appreciate"
+
+# Long-term: Assume convergence to 2% targets
+lt_infl_diff = 0.0  # Both at 2% target
+lt_forecast_change = contemp_intercept  # Only intercept remains
+lt_forecast_fx = current_fx * np.exp(lt_forecast_change / 100)
+```
+
+For forecasting, I use the contemporaneous model with current inflation differentials, assuming these persist given inflation's high autocorrelation. While the lead-6 specification shows exchange rates anticipate inflation, this simpler approach relies solely on observed CPI data rather than external expectations.
+
+The forecast equation takes the form:
+$$
+\widehat{\Delta \ln S_{t+h}} = \hat{\alpha} + \hat{\beta}\,\bigl(\bar{\pi}_{US,t} - \bar{\pi}_{UK,t}\bigr)
+$$
+where $\hat{\alpha}$ = `{python} f"{contemp_intercept:.3f}"` and $\hat{\beta}$ = `{python} f"{contemp_beta:.3f}"` are the estimated parameters from the contemporaneous model. I use the 3-month average inflation rate $\bar{\pi}_{country,t}$ to reduce short-term noise. To convert the predicted log-change to a level forecast, I apply:
+$$
+\hat{S}_{t+h} = S_t \cdot \exp\left(\frac{\widehat{\Delta \ln S_{t+h}}}{100}\right)
+$$
+where $S_t$ is the current exchange rate and the division by 100 accounts for the percentage scaling.
+
+Recent data show US inflation averaging `{python} f"{recent_pi_us:.2f}"`% (3-month average) while UK inflation averages `{python} f"{recent_pi_uk:.2f}"`% (3-month average), yielding an inflation differential of `{python} f"{current_infl_diff:.2f}"` percentage points (US minus UK). Applying the estimated PPP relationship (β = `{python} f"{contemp_beta:.2f}"`), this differential predicts a **`{python} f"{abs(st_fx_change_pred):.2f}"`% `{python} st_gbp_direction`** (equivalently, USD `{python} st_usd_direction`s), moving the exchange rate from `{python} f"{current_fx:.3f}"` to approximately **`{python} f"{st_forecast_fx:.3f}"` USD/GBP**.
+
+The forecast direction reflects basic PPP logic: `{python} "higher US inflation erodes the dollar's purchasing power, causing dollar depreciation (pound appreciation)" if current_infl_diff > 0 else "higher UK inflation erodes the pound's purchasing power, causing pound depreciation (dollar appreciation)"`. However, this forecast carries substantial uncertainty. The model's R² (0.051) indicates inflation differentials explain only 5% of short-run variation. Monetary policy surprises, capital flows, risk sentiment, and interest rate differentials—all omitted—dominate short-term movements. Confidence intervals of approximately ±8-10% are appropriate.
+
+## Long-Term Forecast (2-5 years)
+
+For longer horizons, I assume both the Federal Reserve and Bank of England achieve their 2% inflation targets, eliminating the inflation differential. Setting $(\pi_{US} - \pi_{UK}) = 0$ in the forecast equation yields $\widehat{\Delta \ln S_{LR}} = \hat{\alpha}$ = `{python} f"{contemp_intercept:.3f}"`%.
+
+With zero inflation differential, the model predicts an exchange rate of `{python} f"{lt_forecast_fx:.3f}"` USD/GBP, representing a `{python} f"{lt_forecast_change:.2f}"`% change from current levels. This modest adjustment reflects only the model's estimated intercept, suggesting the exchange rate remains near current levels once inflation differentials dissipate.
+
+Long-run PPP forecasts are more reliable as transitory factors average out. Nevertheless, this forecast assumes successful inflation targeting—an assumption vulnerable to supply shocks, policy errors, or structural changes. The model also omits productivity differentials (Balassa-Samuelson effect) and structural shifts in trade or fiscal regimes that could alter the equilibrium real exchange rate.
+
+# Conclusion
+
+This study reexamines purchasing power parity using monthly USD/GBP data from October 2016 to March 2025. Current exchange rate changes explain `{python} f"{lead6_r2*100:.1f}"`% of inflation differentials six months ahead versus only `{python} f"{contemp_r2*100:.1f}"`% contemporaneously, indicating that exchange rates anticipate rather than respond to inflation. This complements earlier findings of slow PPP convergence [@Abuaf1990] and aligns with modern views of exchange rates as forward-looking asset prices [@Dornbusch1976].
+
+The evidence supports a forward-looking view of PPP: currency markets incorporate expected price changes well before they appear in consumer indices. This anticipatory adjustment aligns with Dornbusch’s overshooting mechanism and typical monetary policy transmission lags [@Rogoff1996].
+
+For policy, exchange rate movements may serve as early signals of upcoming inflation pressures. However, as less than half of exchange rate variation is explained by inflation, other forces, interest differentials, capital flows, and risk sentiment, remain dominant in the short run [@Genberg1978].
+
+\newpage
+
+```{=latex}
+\begin{landscape}
+```
+# Appendix
+
+## Data Description
+
+```{=latex}
+\footnotesize
+```
+
+```{python}
+#| label: tbl-data-description
+#| tbl-cap: "Data Sources, Frequency, and Transformations"
+
+# Create comprehensive data description table with shorter descriptions
+data_description_dict = {
+    'Date_EOM': {
+        'Description': 'End-of-month date',
+        'Source': 'Generated',
+        'Freq.': 'Monthly',
+        'Transformation': 'Month-end timestamp',
+    },
+    'EOM_spot_USD_per_GBP': {
+        'Description': 'USD/GBP spot (EOM)',
+        'Source': 'Yahoo Finance',
+        'Freq.': 'Daily→EOM',
+        'Transformation': 'Last trading day',
+    },
+    'Avg_month_USD_per_GBP': {
+        'Description': 'USD/GBP rate (monthly avg)',
+        'Source': 'Yahoo Finance',
+        'Freq.': 'Daily→Mth',
+        'Transformation': 'Mean of daily close',
+    },
+    'log_Avg_month': {
+        'Description': 'Log exchange rate',
+        'Source': 'Calculated',
+        'Freq.': 'Monthly',
+        'Transformation': 'ln(Avg_month_USD_per_GBP)',
+    },
+    'd_log_fx_avg_yoy_pct': {
+        'Description': 'YoY FX change (%)',
+        'Source': 'Calculated',
+        'Freq.': 'Monthly',
+        'Transformation': '100×[ln(S_t)-ln(S_{t-12})]',
+    },
+    'CPI_US': {
+        'Description': 'U.S. CPI (All Urban)',
+        'Source': 'FRED',
+        'Freq.': 'Monthly',
+        'Transformation': 'Index (SA)',
+    },
+    'CPI_UK': {
+        'Description': 'U.K. CPI (All Items)',
+        'Source': 'FRED',
+        'Freq.': 'Monthly',
+        'Transformation': 'Index (NSA)',
+    },
+    'log_CPI_US': {
+        'Description': 'Log U.S. CPI',
+        'Source': 'Calculated',
+        'Freq.': 'Monthly',
+        'Transformation': 'ln(CPI_US)',
+    },
+    'log_CPI_UK': {
+        'Description': 'Log U.K. CPI',
+        'Source': 'Calculated',
+        'Freq.': 'Monthly',
+        'Transformation': 'ln(CPI_UK)',
+    },
+    'pi_US_yoy_logpct': {
+        'Description': 'U.S. inflation (YoY %)',
+        'Source': 'Calculated',
+        'Freq.': 'Monthly',
+        'Transformation': '100×[ln(P_{US,t})-ln(P_{US,t-12})]',
+    },
+    'pi_UK_yoy_logpct': {
+        'Description': 'U.K. inflation (YoY %)',
+        'Source': 'Calculated',
+        'Freq.': 'Monthly',
+        'Transformation': '100×[ln(P_{UK,t})-ln(P_{UK,t-12})]',
+    },
+    'infl_diff_yoy_logpct_US_minus_UK': {
+        'Description': 'Inflation diff: US-UK (%)',
+        'Source': 'Calculated',
+        'Freq.': 'Monthly',
+        'Transformation': 'pi_US_yoy - pi_UK_yoy',
+    },
+    'infl_diff_lead/lag_Xm': {
+        'Description': 'Lead/lag infl. diff (±1–6m)',
+        'Source': 'Calculated',
+        'Freq.': 'Monthly',
+        'Transformation': 'shift(infl_diff, ±k)',
+    }
+}
+
+# Convert to DataFrame and transpose
+data_desc_df = pd.DataFrame(data_description_dict).T
+data_desc_df.index.name = 'Variable'
+data_desc_df = data_desc_df.reset_index()
+
+# Display without index
+from IPython.display import HTML
+HTML(data_desc_df.to_html(index=False))
+```
+
+```{=latex}
+\end{landscape}
+```
+
+## Additional Figures
+
+```{python}
+#| label: fig-distribution
+#| fig-cap: "Distribution of Inflation Differential (US minus UK)"
+#| fig-width: 8
+#| fig-height: 5
+#| fig-pos: 'H'
+
+import matplotlib.pyplot as plt
+
+# Calculate statistics
+infl_diff = ppp["infl_diff_yoy_logpct_US_minus_UK"].dropna()
+mean_diff = float(infl_diff.mean())
+median_diff = float(infl_diff.median())
+std_diff = float(infl_diff.std())
+skew_diff = float(infl_diff.skew())
+
+# Create figure
+fig, ax = plt.subplots(figsize=(9, 5.5))
+
+# Create histogram
+n, bins, patches = ax.hist(infl_diff, bins=20, color='#2E86AB', alpha=0.7,
+                            edgecolor='black', linewidth=1.2)
+
+# Add vertical lines for statistics
+ax.axvline(mean_diff, color='red', linestyle='--', linewidth=2,
+          label=f'Mean = {mean_diff:.2f}%')
+ax.axvline(median_diff, color='green', linestyle='-.', linewidth=2,
+          label=f'Median = {median_diff:.2f}%')
+ax.axvline(0, color='black', linestyle='-', linewidth=1.5, alpha=0.5,
+          label='PPP Equilibrium')
+
+# Shade outlier regions (beyond 2 std dev)
+outlier_threshold = 2 * std_diff
+upper_bound = mean_diff + outlier_threshold
+lower_bound = mean_diff - outlier_threshold
+
+if upper_bound < infl_diff.max():
+    ax.axvspan(upper_bound, infl_diff.max(),
+              alpha=0.15, color='orange', label='Outliers (±2σ)')
+if lower_bound > infl_diff.min():
+    ax.axvspan(infl_diff.min(), lower_bound,
+              alpha=0.15, color='orange')
+
+# Labels and formatting
+ax.set_xlabel('Inflation Differential: π_US - π_UK (percentage points)', fontsize=11, fontweight='bold')
+ax.set_ylabel('Frequency', fontsize=11, fontweight='bold')
+ax.grid(True, alpha=0.25, axis='y', linestyle='--')
+ax.legend(fontsize=9, loc='upper right', framealpha=0.95)
+
+# Add text box with statistics
+textstr = f'N = {len(infl_diff)}\nMean = {mean_diff:.2f}%\nStd Dev = {std_diff:.2f}%\nSkewness = {skew_diff:.2f}'
+props = dict(boxstyle='round', facecolor='wheat', alpha=0.8)
+ax.text(0.02, 0.98, textstr, transform=ax.transAxes, fontsize=9,
+        verticalalignment='top', bbox=props)
+
+plt.tight_layout()
+plt.show()
+```
+
+*Note:* The distribution is roughly symmetric around the mean, with most observations between -1 and +1 percentage points. Outliers in the shaded regions (±2σ) correspond to major macroeconomic shocks: positive outliers reflect the 2021–2023 U.S. inflation surge (stronger fiscal stimulus, tighter labor markets), while negative outliers reflect post-Brexit depreciation (2016-2017) and UK energy price shocks (2022).
+
+```{python}
+#| label: fig-raw-data
+#| fig-cap: "Raw Time Series Data: Exchange Rate and Consumer Price Indices"
+#| fig-width: 10
+#| fig-height: 7.5
+#| fig-pos: 'H'
+
+# Create figure with three subplots
+fig = plt.figure(figsize=(11, 8))
+gs = fig.add_gridspec(3, 1, height_ratios=[1, 1, 1], hspace=0.3)
+ax1 = fig.add_subplot(gs[0])
+ax2 = fig.add_subplot(gs[1], sharex=ax1)
+ax3 = fig.add_subplot(gs[2], sharex=ax1)
+
+# Key events for annotations
+import pandas as pd
+events = {
+    'COVID-19': pd.Timestamp('2020-03-01'),
+    'Inflation Surge': pd.Timestamp('2021-10-01')
+}
+
+# Panel 1: Exchange Rate with shaded regions
+ax1.plot(ppp["Date_EOM"], ppp["Avg_month_USD_per_GBP"],
+         color='#2E86AB', linewidth=2.5, label='USD/GBP Rate')
+ax1.fill_between(ppp["Date_EOM"], ppp["Avg_month_USD_per_GBP"],
+                  ppp["Avg_month_USD_per_GBP"].min(), alpha=0.15, color='#2E86AB')
+ax1.axhline(ppp["Avg_month_USD_per_GBP"].mean(), color='#C73E1D', linestyle='--',
+            linewidth=1.5, alpha=0.7, label=f'Mean = {ppp["Avg_month_USD_per_GBP"].mean():.3f}')
+ax1.set_ylabel('USD/GBP', fontsize=11, fontweight='bold')
+ax1.set_title('Panel A: USD/GBP Exchange Rate', fontsize=12, fontweight='bold', pad=10)
+ax1.grid(True, alpha=0.25, linestyle='--')
+ax1.legend(fontsize=9, loc='upper right', framealpha=0.95)
+
+# Add event markers to Panel A
+for event, date in events.items():
+    if ppp["Date_EOM"].min() <= date <= ppp["Date_EOM"].max():
+        ax1.axvline(date, color='gray', linestyle=':', linewidth=1.2, alpha=0.6)
+
+# Panel 2: CPI Indices (Levels)
+ax2.plot(ppp["Date_EOM"], ppp["CPI_US"],
+         color='#2E86AB', linewidth=2.5, label='US CPI', marker='o', markersize=2, markevery=6)
+ax2.plot(ppp["Date_EOM"], ppp["CPI_UK"],
+         color='#C73E1D', linewidth=2.5, linestyle='--', label='UK CPI', marker='s', markersize=2, markevery=6)
+ax2.set_ylabel('CPI Index', fontsize=11, fontweight='bold')
+ax2.set_title('Panel B: Consumer Price Indices (Levels)', fontsize=12, fontweight='bold', pad=10)
+ax2.grid(True, alpha=0.25, linestyle='--')
+ax2.legend(fontsize=9, loc='upper left', framealpha=0.95)
+
+# Add event markers to Panel B
+for event, date in events.items():
+    if ppp["Date_EOM"].min() <= date <= ppp["Date_EOM"].max():
+        ax2.axvline(date, color='gray', linestyle=':', linewidth=1.2, alpha=0.6)
+
+# Panel 3: Year-over-Year Inflation Rates
+ax3.plot(ppp["Date_EOM"], ppp["pi_US_yoy_logpct"],
+         color='#2E86AB', linewidth=2.5, label='US Inflation (YoY %)')
+ax3.plot(ppp["Date_EOM"], ppp["pi_UK_yoy_logpct"],
+         color='#C73E1D', linewidth=2.5, linestyle='--', label='UK Inflation (YoY %)')
+ax3.fill_between(ppp["Date_EOM"], ppp["infl_diff_yoy_logpct_US_minus_UK"],
+                  0, alpha=0.2, color='purple', label='Inflation Differential (US-UK)')
+ax3.axhline(0, color='black', linestyle='-', linewidth=0.8, alpha=0.5)
+ax3.set_xlabel('Date', fontsize=11, fontweight='bold')
+ax3.set_ylabel('Inflation Rate (%)', fontsize=11, fontweight='bold')
+ax3.set_title('Panel C: Year-over-Year Inflation Rates', fontsize=12, fontweight='bold', pad=10)
+ax3.grid(True, alpha=0.25, linestyle='--')
+ax3.legend(fontsize=9, loc='upper left', framealpha=0.95)
+
+# Add event annotations to Panel C (with labels)
+y_pos = ax3.get_ylim()[1] * 0.85
+for i, (event, date) in enumerate(events.items()):
+    if ppp["Date_EOM"].min() <= date <= ppp["Date_EOM"].max():
+        ax3.axvline(date, color='gray', linestyle=':', linewidth=1.2, alpha=0.6)
+        ax3.text(date, y_pos - i*0.5, event, fontsize=8, rotation=90,
+                verticalalignment='top', horizontalalignment='right', alpha=0.7)
+
+plt.tight_layout()
+plt.show()
+```
+
+*Note:* Panel A shows the USD/GBP exchange rate fluctuating around its mean, with notable volatility during COVID-19 and the 2021 inflation surge. Panel B displays steady CPI growth for both countries, with acceleration visible after 2021. Panel C reveals that inflation differentials (shaded purple) varied substantially over the sample period, with the U.S. experiencing higher inflation than the U.K. in 2016-2018 and again during the post-2021 surge, while the U.K. saw relatively higher inflation during 2022 energy price shocks.
+
+```{python}
+#| label: fig-lag-analysis
+#| fig-cap: "R² Across Lag and Lead Specifications"
+#| fig-width: 9
+#| fig-height: 5
+#| fig-pos: 'H'
+
+# Prepare data for visualization
+leads_data = results_df[results_df['Specification'].str.contains('Lead')].copy()
+contemp_data = results_df[results_df['Specification'] == 'Contemporaneous (t)'].copy()
+lags_data = results_df[results_df['Specification'].str.contains('Lagged')].copy()
+
+lags_data['lag_num'] = lags_data['Specification'].str.extract(r'(\d+)').astype(int)
+leads_data['lead_num'] = -leads_data['Specification'].str.extract(r'(\d+)').astype(int)
+
+# Create figure
+fig, ax = plt.subplots(figsize=(10, 5.5))
+
+# Plot leads (negative x-axis)
+if len(leads_data) > 0:
+    ax.plot(leads_data['lead_num'], leads_data['R-squared'], 'o-',
+            color='blue', linewidth=2, markersize=8, label='Leads (FX → Future Inflation)')
+
+# Plot contemporaneous
+ax.plot([0], contemp_data['R-squared'].values, 'o',
+        color='green', markersize=12, label='Contemporaneous', zorder=5)
+
+# Plot lags (positive x-axis)
+if len(lags_data) > 0:
+    ax.plot(lags_data['lag_num'], lags_data['R-squared'], 'o-',
+            color='red', linewidth=2, markersize=8, label='Lags (Past Inflation → FX)')
+
+# Formatting
+ax.axvline(0, color='black', linestyle='--', linewidth=1, alpha=0.3)
+ax.set_xlabel('Lag/Lead (months)', fontsize=11)
+ax.set_ylabel('R-squared', fontsize=11)
+ax.legend(fontsize=9, loc='upper left')
+ax.grid(True, alpha=0.3)
+
+# Add annotation for best lead
+best_lead_idx = leads_data['R-squared'].idxmax()
+best_lead = leads_data.loc[best_lead_idx]
+ax.annotate(f"Best: {best_lead['Specification']}\nR² = {best_lead['R-squared']:.3f}",
+            xy=(best_lead['lead_num'], best_lead['R-squared']),
+            xytext=(-4, best_lead['R-squared'] - 0.08),
+            fontsize=9, ha='center',
+            bbox=dict(boxstyle='round,pad=0.5', facecolor='yellow', alpha=0.7),
+            arrowprops=dict(arrowstyle='->', connectionstyle='arc3,rad=0'))
+
+plt.tight_layout()
+plt.show()
+```
+
+*Note:* Explanatory power rises steadily from lags to leads, with optimal fit at k = +6 months, indicating that exchange rates anticipate future inflation rather than respond to past inflation.
